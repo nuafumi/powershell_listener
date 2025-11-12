@@ -26,17 +26,19 @@ try {
     $listener.Start()
     Write-Host "HTTP listener started on $prefix"
     Write-Host "Logging requests to $logFilePath"
+    Write-Host "Listening for incoming connections... (Press Ctrl+C to stop)"
 
     while ($listener.IsListening) {
         try {
             $context = $listener.GetContext()
+            if (-not $context) {
+                continue
+            }
         } catch [System.Net.HttpListenerException] {
+            # This exception typically indicates the listener was stopped
             break
         } catch {
-            throw
-        }
-
-        if (-not $context) {
+            Write-Warning ("Exception while waiting for context: {0}" -f $_.Exception.Message)
             continue
         }
 
@@ -64,7 +66,11 @@ try {
                         $clientIp = "Unknown"
                     }
 
+                    $requestMethod = $ctx.Request.HttpMethod
+                    $requestUrl = $ctx.Request.Url.PathAndQuery
+
                     $line = '{0},{1}' -f $timestamp, $clientIp
+                    Write-Host "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $requestMethod $requestUrl from $clientIp"
 
                     $acquired = $false
                     try {
@@ -92,7 +98,21 @@ try {
                     Write-Warning ("Error handling HTTP request: {0}" -f $_.Exception.Message)
                 } finally {
                     try {
-                        $ctx.Response.Close()
+                        if ($ctx.Response) {
+                            try {
+                                $ctx.Response.OutputStream.Close()
+                            } catch {
+                                # Ignore cleanup errors
+                            }
+                            $ctx.Response.Close()
+                        }
+                    } catch {
+                        # Ignore cleanup errors
+                    }
+                    try {
+                        if ($ctx) {
+                            $ctx.Dispose()
+                        }
                     } catch {
                         # Ignore cleanup errors
                     }
